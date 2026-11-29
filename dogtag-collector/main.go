@@ -80,7 +80,7 @@ const nodePageHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Node.ID}} — Node Status</title>
+<title>{{.Node.ID}} — Machine Status</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
@@ -158,7 +158,7 @@ const indexPageHTML = `<!DOCTYPE html>
       <span class="dot {{if .IsStale}}bad{{else}}ok{{end}}"></span>
     </a>
     {{else}}
-    <p style="color:#94a3b8;">No nodes have reported yet.</p>
+    <p style="color:#94a3b8;">No machines have reported yet.</p>
     {{end}}
   </div>
 </body>
