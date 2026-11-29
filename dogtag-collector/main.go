@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 type Node struct {
@@ -29,6 +31,12 @@ func (n Node) DisplayName() string {
 		return n.Hostname
 	}
 	return n.ID
+}
+
+type TagEntry struct {
+	Tag      string
+	NodeID   string
+	NodeName string
 }
 
 type Store struct {
@@ -101,6 +109,21 @@ func (s *Store) TagForNode(nodeID string) string {
 	return ""
 }
 
+func (s *Store) AllTags() []TagEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := make([]TagEntry, 0, len(s.tags))
+	for tag, nodeID := range s.tags {
+		name := nodeID
+		if n, ok := s.nodes[nodeID]; ok {
+			name = n.DisplayName()
+		}
+		list = append(list, TagEntry{Tag: tag, NodeID: nodeID, NodeName: name})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Tag < list[j].Tag })
+	return list
+}
+
 func (s *Store) BindTag(tag, nodeID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -124,6 +147,17 @@ func saveJSON(path string, v any) error {
 	return os.WriteFile(path, data, 0644)
 }
 
+func baseURL(r *http.Request, configured string) string {
+	if configured != "" {
+		return strings.TrimRight(configured, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
 const nodePageHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -145,7 +179,11 @@ const nodePageHTML = `<!DOCTYPE html>
   .label { font-size: 0.75rem; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.05em; margin-bottom: 4px; }
   .val { font-size: 1.02rem; font-family: ui-monospace, SFMono-Regular, monospace; word-break: break-all; background: #0f172a; padding: 10px 12px; border-radius: 8px; }
   .role { font-family: system-ui, sans-serif; background: transparent; padding: 0; color: #e2e8f0; }
-  .footer { margin-top: 18px; font-size: 0.8rem; color: #64748b; display: flex; justify-content: space-between; align-items: center; }
+  .qr-box { margin-top: 18px; padding-top: 16px; border-top: 1px solid #334155; text-align: center; }
+  .qr-img { background: #ffffff; padding: 10px; border-radius: 10px; width: 160px; height: 160px; }
+  .qr-url { font-size: 0.78rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, monospace; margin: 8px 0 6px; word-break: break-all; }
+  .footer { margin-top: 18px; font-size: 0.85rem; color: #64748b; display: flex; justify-content: space-between; align-items: center; }
+  .nav-links { display: flex; gap: 14px; }
   a { color: #38bdf8; text-decoration: none; }
   .unlink-form { margin-top: 14px; padding-top: 14px; border-top: 1px solid #334155; text-align: right; }
   .btn-unlink { background: transparent; border: 1px solid #475569; color: #94a3b8; padding: 6px 12px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
@@ -181,9 +219,19 @@ const nodePageHTML = `<!DOCTYPE html>
       <div class="label">Hardware ID</div>
       <div class="val">{{.Node.ID}}</div>
     </div>
+    {{if .Tag}}
+    <div class="qr-box">
+      <img class="qr-img" src="/qr/{{.Tag}}.png" alt="QR Code for Tag #{{.Tag}}">
+      <div class="qr-url">{{.TagURL}}</div>
+      <a href="/qr/{{.Tag}}.png" download="dogtag-{{.Tag}}.png" style="font-size:0.82rem;">Download QR PNG</a>
+    </div>
+    {{end}}
     <div class="footer">
       <span>Seen {{.Ago}} ago</span>
-      <a href="/">All Machines</a>
+      <div class="nav-links">
+        <a href="/tags">Tags</a>
+        <a href="/">All Machines</a>
+      </div>
     </div>
     {{if .Tag}}
     <form class="unlink-form" method="POST" action="/t/{{.Tag}}/unbind" onsubmit="return confirm('Unlink tag #{{.Tag}} from {{.Node.DisplayName}}?');">
@@ -206,18 +254,26 @@ const claimPageHTML = `<!DOCTYPE html>
   .wrap { max-width: 520px; margin: 0 auto; }
   h1 { font-size: 1.4rem; margin-bottom: 6px; }
   p.sub { color: #94a3b8; margin-top: 0; margin-bottom: 18px; font-size: 0.92rem; }
+  .qr-box { background: #1e293b; border-radius: 12px; padding: 16px; text-align: center; margin-bottom: 20px; }
+  .qr-img { background: #ffffff; padding: 10px; border-radius: 10px; width: 150px; height: 150px; }
+  .qr-url { font-size: 0.78rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, monospace; margin: 8px 0 6px; word-break: break-all; }
   form.pick { margin-bottom: 10px; }
   button.item { width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; background: #1e293b; border: 1px solid #334155; color: inherit; padding: 14px 16px; border-radius: 10px; cursor: pointer; font: inherit; }
   button.item:hover { border-color: #38bdf8; background: #26354d; }
   .meta { font-size: 0.85rem; color: #94a3b8; margin-top: 2px; }
   .tag-pill { font-size: 0.75rem; background: #334155; color: #cbd5e1; padding: 3px 8px; border-radius: 999px; }
-  .footer { margin-top: 18px; font-size: 0.85rem; }
+  .footer { margin-top: 18px; font-size: 0.85rem; display: flex; gap: 16px; }
   a { color: #38bdf8; text-decoration: none; }
 </style>
 </head>
 <body>
   <div class="wrap">
     <h1>Link Tag #{{.Tag}}</h1>
+    <div class="qr-box">
+      <img class="qr-img" src="/qr/{{.Tag}}.png" alt="QR Code for Tag #{{.Tag}}">
+      <div class="qr-url">{{.TagURL}}</div>
+      <a href="/qr/{{.Tag}}.png" download="dogtag-{{.Tag}}.png" style="font-size:0.82rem;">Download QR PNG</a>
+    </div>
     <p class="sub">Tap the machine this sticker is attached to:</p>
     {{range .Items}}
     <form class="pick" method="POST" action="/t/{{$.Tag}}/bind">
@@ -233,7 +289,64 @@ const claimPageHTML = `<!DOCTYPE html>
     {{else}}
     <p style="color:#94a3b8;">No machines have reported yet. Deploy dogtag-reporter on a machine, then refresh this page.</p>
     {{end}}
-    <div class="footer"><a href="/">All Machines</a></div>
+    <div class="footer">
+      <a href="/tags">All Tags</a>
+      <a href="/">All Machines</a>
+    </div>
+  </div>
+</body>
+</html>`
+
+const tagsPageHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tags — Dogtag</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  a { color: #38bdf8; text-decoration: none; }
+  .open-form { display: flex; gap: 8px; margin-bottom: 22px; }
+  .open-form input { flex: 1; background: #1e293b; border: 1px solid #334155; color: #f8fafc; padding: 10px 14px; border-radius: 10px; font-size: 1rem; }
+  .open-form button { background: #2563eb; border: none; color: #ffffff; padding: 10px 18px; border-radius: 10px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+  .open-form button:hover { background: #1d4ed8; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+  .tile { background: #1e293b; border-radius: 12px; padding: 14px; text-align: center; }
+  .tile img { background: #ffffff; padding: 8px; border-radius: 8px; width: 128px; height: 128px; }
+  .tile-title { font-weight: 700; margin-top: 8px; font-size: 1rem; }
+  .tile-sub { font-size: 0.82rem; color: #94a3b8; margin-top: 2px; word-break: break-all; }
+  .tile-links { margin-top: 8px; font-size: 0.8rem; display: flex; justify-content: center; gap: 12px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <h1>Tags</h1>
+      <a href="/">All Machines</a>
+    </div>
+    <form class="open-form" method="GET" action="/tags/open">
+      <input type="text" name="tag" placeholder="Open or create tag (e.g. 01, 02, nas)" required>
+      <button type="submit">Open</button>
+    </form>
+    <div class="grid">
+      {{range .}}
+      <div class="tile">
+        <a href="/t/{{.Tag}}"><img src="/qr/{{.Tag}}.png" alt="QR #{{.Tag}}"></a>
+        <div class="tile-title">#{{.Tag}}</div>
+        <div class="tile-sub">{{.NodeName}}</div>
+        <div class="tile-links">
+          <a href="/t/{{.Tag}}">View</a>
+          <a href="/qr/{{.Tag}}.png" download="dogtag-{{.Tag}}.png">PNG</a>
+        </div>
+      </div>
+      {{else}}
+      <p style="color:#94a3b8; grid-column: 1 / -1;">No tags linked yet. Enter a tag number above to preview its QR code and link it to a machine.</p>
+      {{end}}
+    </div>
   </div>
 </body>
 </html>`
@@ -248,7 +361,10 @@ const indexPageHTML = `<!DOCTYPE html>
   :root { color-scheme: dark; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
   .wrap { max-width: 560px; margin: 0 auto; }
-  h1 { font-size: 1.4rem; margin-bottom: 16px; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  a.nav-btn { background: #1e293b; border: 1px solid #334155; color: #38bdf8; padding: 6px 12px; border-radius: 8px; font-size: 0.88rem; text-decoration: none; }
+  a.nav-btn:hover { border-color: #38bdf8; }
   a.item { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 14px 16px; border-radius: 10px; margin-bottom: 10px; text-decoration: none; color: inherit; }
   .title-row { display: flex; align-items: center; gap: 8px; }
   .tag { font-size: 0.72rem; font-weight: 600; background: #1e3a8a; color: #93c5fd; padding: 2px 7px; border-radius: 999px; }
@@ -260,7 +376,10 @@ const indexPageHTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="wrap">
-    <h1>My Machines</h1>
+    <div class="top">
+      <h1>My Machines</h1>
+      <a class="nav-btn" href="/tags">Tags &amp; QR</a>
+    </div>
     {{range .}}
     <a class="item" href="{{if .Tag}}/t/{{.Tag}}{{else}}/n/{{.Node.ID}}{{end}}">
       <div>
@@ -281,6 +400,7 @@ const indexPageHTML = `<!DOCTYPE html>
 
 func main() {
 	port := envOr("PORT", "8080")
+	publicURL := os.Getenv("PUBLIC_URL")
 	token := os.Getenv("DOGTAG_API_TOKEN")
 	if token == "" {
 		token = os.Getenv("API_TOKEN")
@@ -293,6 +413,7 @@ func main() {
 	store := NewStore(dataFile, tagsFile)
 	nodeTmpl := template.Must(template.New("node").Parse(nodePageHTML))
 	claimTmpl := template.Must(template.New("claim").Parse(claimPageHTML))
+	tagsTmpl := template.Must(template.New("tags").Parse(tagsPageHTML))
 	indexTmpl := template.Must(template.New("index").Parse(indexPageHTML))
 
 	mux := http.NewServeMux()
@@ -317,14 +438,36 @@ func main() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	renderNode := func(w http.ResponseWriter, n Node, tag string) {
+	mux.HandleFunc("GET /qr/{file}", func(w http.ResponseWriter, r *http.Request) {
+		tag := strings.TrimSuffix(r.PathValue("file"), ".png")
+		if tag == "" {
+			http.NotFound(w, r)
+			return
+		}
+		targetURL := baseURL(r, publicURL) + "/t/" + tag
+		png, err := qrcode.Encode(targetURL, qrcode.Highest, 256)
+		if err != nil {
+			http.Error(w, "qr generation error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(png)
+	})
+
+	renderNode := func(w http.ResponseWriter, r *http.Request, n Node, tag string) {
 		ago := time.Since(n.LastSeen).Round(time.Second)
+		tagURL := ""
+		if tag != "" {
+			tagURL = baseURL(r, publicURL) + "/t/" + tag
+		}
 		data := struct {
 			Node    Node
 			Tag     string
+			TagURL  string
 			IsStale bool
 			Ago     string
-		}{n, tag, ago > staleThreshold, ago.String()}
+		}{n, tag, tagURL, ago > staleThreshold, ago.String()}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = nodeTmpl.Execute(w, data)
 	}
@@ -336,14 +479,28 @@ func main() {
 			http.Error(w, "machine not found", http.StatusNotFound)
 			return
 		}
-		renderNode(w, n, store.TagForNode(id))
+		renderNode(w, r, n, store.TagForNode(id))
+	})
+
+	mux.HandleFunc("GET /tags", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = tagsTmpl.Execute(w, store.AllTags())
+	})
+
+	mux.HandleFunc("GET /tags/open", func(w http.ResponseWriter, r *http.Request) {
+		tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+		if tag == "" {
+			http.Redirect(w, r, "/tags", http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, "/t/"+tag, http.StatusSeeOther)
 	})
 
 	mux.HandleFunc("GET /t/{tag}", func(w http.ResponseWriter, r *http.Request) {
 		tag := r.PathValue("tag")
 		if nodeID, ok := store.GetTag(tag); ok {
 			if n, found := store.Get(nodeID); found {
-				renderNode(w, n, tag)
+				renderNode(w, r, n, tag)
 				return
 			}
 		}
@@ -357,9 +514,10 @@ func main() {
 			items = append(items, pickItem{Node: n, ExistingTag: store.TagForNode(n.ID)})
 		}
 		data := struct {
-			Tag   string
-			Items []pickItem
-		}{tag, items}
+			Tag    string
+			TagURL string
+			Items  []pickItem
+		}{tag, baseURL(r, publicURL) + "/t/" + tag, items}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = claimTmpl.Execute(w, data)
 	})

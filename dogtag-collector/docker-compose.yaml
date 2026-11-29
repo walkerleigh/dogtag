@@ -9,5 +9,6 @@ services:
       - DOGTAG_API_TOKEN=${DOGTAG_API_TOKEN}    
       - STALE_MINUTES=15
       - TZ=Australia/Sydney
+      - PUBLIC_URL=[https://dogtag.yourdomain.com](https://dogtag.yourdomain.com)
     volumes:
       - ./data:/data
