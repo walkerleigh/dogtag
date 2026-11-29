@@ -1,7 +1,7 @@
 services:
-  dogtag-client:
+  dogtag-reporter:
     build: .
-    container_name: dogtag-client
+    container_name: dogtag-reporter
     network_mode: host
     restart: unless-stopped
     env_file:
