@@ -7,7 +7,7 @@ ROLE="${ROLE:-Unspecified}"
 COLLECTOR_URL="${COLLECTOR_URL:?COLLECTOR_URL is required}"
 API_TOKEN="${API_TOKEN:?API_TOKEN is required}"
 
-echo "Starting node-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $COLLECTOR_URL"
+echo "Starting dogtag-client for '$NODE_ID' (every ${INTERVAL}s) -> $COLLECTOR_URL"
 
 while true; do
   IPS="$(ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {print $4}' | cut -d/ -f1 | paste -sd ', ' -)"

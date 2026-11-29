@@ -122,7 +122,7 @@ const nodePageHTML = `<!DOCTYPE html>
     </div>
     <div class="footer">
       <span>Seen {{.Ago}} ago</span>
-      <a href="/">All Nodes</a>
+      <a href="/">All Machines</a>
     </div>
   </div>
 </body>
@@ -133,7 +133,7 @@ const indexPageHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Headless Nodes</title>
+<title>My Machines</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
@@ -148,7 +148,7 @@ const indexPageHTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="wrap">
-    <h1>Headless Nodes</h1>
+    <h1>My Machines</h1>
     {{range .}}
     <a class="item" href="/n/{{.Node.ID}}">
       <div>

@@ -3,9 +3,9 @@
     "id": "docker-desktop",
     "role": "NAS / Media Server",
     "ips": "192.168.65.6,192.168.65.3",
-    "uptime": "up 2 hours, 18 minutes",
+    "uptime": "up 3 minutes",
     "kernel": "6.18.58.1-microsoft-standard-WSL2",
-    "last_seen": "2026-11-28T23:40:31.941916847Z"
+    "last_seen": "2026-11-29T00:26:48.726481112Z"
   },
   "docker-host": {
     "id": "docker-host",
