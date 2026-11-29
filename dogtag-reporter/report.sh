@@ -2,30 +2,39 @@
 set -uo pipefail
 
 INTERVAL="${INTERVAL:-300}"
-NODE_ID="${NODE_ID:-$(hostname -s)}"
 ROLE="${ROLE:-Unspecified}"
-DOGTAG_COLLECTOR_URL="${DOGTAG_COLLECTOR_URL:?DOGTAG_COLLECTOR_URL is required}"
-DOGTAG_API_TOKEN="${DOGTAG_API_TOKEN:?DOGTAG_API_TOKEN is required}"
+COLLECTOR_URL="${COLLECTOR_URL:?COLLECTOR_URL is required}"
+DOGTAG_API_TOKEN="${DOGTAG_API_TOKEN:-${API_TOKEN:?DOGTAG_API_TOKEN is required}}"
 
-echo "Starting dogtag-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $DOGTAG_COLLECTOR_URL"
+# Derive a permanent ID from the lowest sorted physical NIC MAC address
+HW_ID="$(for d in /sys/class/net/*/device; do
+  [ -f "${d%/device}/address" ] && cat "${d%/device}/address" 2>/dev/null
+done | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort | head -n 1)"
+
+# Allow manual override via NODE_ID; fall back to HW_ID, then hostname
+NODE_ID="${NODE_ID:-${HW_ID:-$(hostname -s)}}"
+
+echo "Starting dogtag-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $COLLECTOR_URL"
 
 while true; do
+  HOST="$(hostname -s)"
   IPS="$(ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {print $4}' | cut -d/ -f1 | paste -sd ', ' -)"
   UPTIME="$(uptime -p)"
   KERNEL="$(uname -r)"
 
   if jq -n \
     --arg id "$NODE_ID" \
+    --arg hostname "$HOST" \
     --arg role "$ROLE" \
     --arg ips "$IPS" \
     --arg uptime "$UPTIME" \
     --arg kernel "$KERNEL" \
-    '{id: $id, role: $role, ips: $ips, uptime: $uptime, kernel: $kernel}' \
-    | curl -fsS --max-time 10 -X POST "$DOGTAG_COLLECTOR_URL" \
+    '{id: $id, hostname: $hostname, role: $role, ips: $ips, uptime: $uptime, kernel: $kernel}' \
+    | curl -fsS --max-time 10 -X POST "$COLLECTOR_URL" \
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer $DOGTAG_API_TOKEN" \
         --data-binary @-; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - Reported OK ($IPS)"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - Reported OK ($HOST / $IPS)"
   else
     echo "$(date '+%Y-%m-%d %H:%M:%S') - Report failed, retrying in ${INTERVAL}s" >&2
   fi
