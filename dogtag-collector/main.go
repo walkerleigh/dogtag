@@ -16,14 +16,22 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
+type Container struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Status string `json:"status"`
+}
+
 type Node struct {
-	ID       string    `json:"id"`
-	Hostname string    `json:"hostname"`
-	Role     string    `json:"role"`
-	IPs      string    `json:"ips"`
-	Uptime   string    `json:"uptime"`
-	Kernel   string    `json:"kernel"`
-	LastSeen time.Time `json:"last_seen"`
+	ID         string      `json:"id"`
+	Hostname   string      `json:"hostname"`
+	Role       string      `json:"role"`
+	IPs        string      `json:"ips"`
+	OS         string      `json:"os"`
+	Uptime     string      `json:"uptime"`
+	Kernel     string      `json:"kernel"`
+	Containers []Container `json:"containers"`
+	LastSeen   time.Time   `json:"last_seen"`
 }
 
 func (n Node) DisplayName() string {
@@ -31,6 +39,16 @@ func (n Node) DisplayName() string {
 		return n.Hostname
 	}
 	return n.ID
+}
+
+func (n Node) IPList() []string {
+	var list []string
+	for _, part := range strings.Split(n.IPs, ",") {
+		if ip := strings.TrimSpace(part); ip != "" {
+			list = append(list, ip)
+		}
+	}
+	return list
 }
 
 type TagEntry struct {
@@ -178,7 +196,16 @@ const nodePageHTML = `<!DOCTYPE html>
   .row { margin-bottom: 14px; }
   .label { font-size: 0.75rem; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.05em; margin-bottom: 4px; }
   .val { font-size: 1.02rem; font-family: ui-monospace, SFMono-Regular, monospace; word-break: break-all; background: #0f172a; padding: 10px 12px; border-radius: 8px; }
+  .ip-line + .ip-line { margin-top: 4px; }
   .role { font-family: system-ui, sans-serif; background: transparent; padding: 0; color: #e2e8f0; }
+  .c-list { background: #0f172a; border-radius: 8px; padding: 6px 12px; }
+  .c-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #1e293b; }
+  .c-item:last-child { border-bottom: none; }
+  .c-name { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92rem; word-break: break-all; }
+  .c-status { font-size: 0.78rem; color: #94a3b8; margin-top: 2px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .ok { background: #34d399; }
+  .bad { background: #f87171; }
   .qr-box { margin-top: 18px; padding-top: 16px; border-top: 1px solid #334155; text-align: center; }
   .qr-img { background: #ffffff; padding: 10px; border-radius: 10px; width: 160px; height: 160px; }
   .qr-url { font-size: 0.78rem; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, monospace; margin: 8px 0 6px; word-break: break-all; }
@@ -205,16 +232,40 @@ const nodePageHTML = `<!DOCTYPE html>
     </div>
     <div class="row">
       <div class="label">IP Addresses</div>
-      <div class="val">{{.Node.IPs}}</div>
+      <div class="val">
+        {{range .Node.IPList}}<div class="ip-line">{{.}}</div>{{else}}—{{end}}
+      </div>
+    </div>
+    {{if .Node.OS}}
+    <div class="row">
+      <div class="label">OS</div>
+      <div class="val">{{.Node.OS}}</div>
+    </div>
+    {{end}}
+    <div class="row">
+      <div class="label">Kernel</div>
+      <div class="val">{{.Node.Kernel}}</div>
     </div>
     <div class="row">
       <div class="label">Uptime</div>
       <div class="val">{{.Node.Uptime}}</div>
     </div>
+    {{if .Node.Containers}}
     <div class="row">
-      <div class="label">Kernel</div>
-      <div class="val">{{.Node.Kernel}}</div>
+      <div class="label">Containers ({{len .Node.Containers}})</div>
+      <div class="c-list">
+        {{range .Node.Containers}}
+        <div class="c-item">
+          <div>
+            <div class="c-name">{{.Name}}</div>
+            <div class="c-status">{{.Status}}</div>
+          </div>
+          <span class="dot {{if eq .State "running"}}ok{{else}}bad{{end}}" title="{{.State}}"></span>
+        </div>
+        {{end}}
+      </div>
     </div>
+    {{end}}
     <div class="row">
       <div class="label">Hardware ID</div>
       <div class="val">{{.Node.ID}}</div>
