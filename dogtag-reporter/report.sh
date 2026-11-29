@@ -4,10 +4,10 @@ set -uo pipefail
 INTERVAL="${INTERVAL:-300}"
 NODE_ID="${NODE_ID:-$(hostname -s)}"
 ROLE="${ROLE:-Unspecified}"
-COLLECTOR_URL="${COLLECTOR_URL:?COLLECTOR_URL is required}"
+DOGTAG_COLLECTOR_URL="${DOGTAG_COLLECTOR_URL:?DOGTAG_COLLECTOR_URL is required}"
 DOGTAG_API_TOKEN="${DOGTAG_API_TOKEN:?DOGTAG_API_TOKEN is required}"
 
-echo "Starting dogtag-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $COLLECTOR_URL"
+echo "Starting dogtag-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $DOGTAG_COLLECTOR_URL"
 
 while true; do
   IPS="$(ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {print $4}' | cut -d/ -f1 | paste -sd ', ' -)"
@@ -21,7 +21,7 @@ while true; do
     --arg uptime "$UPTIME" \
     --arg kernel "$KERNEL" \
     '{id: $id, role: $role, ips: $ips, uptime: $uptime, kernel: $kernel}' \
-    | curl -fsS --max-time 10 -X POST "$COLLECTOR_URL" \
+    | curl -fsS --max-time 10 -X POST "$DOGTAG_COLLECTOR_URL" \
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer $DOGTAG_API_TOKEN" \
         --data-binary @-; then
