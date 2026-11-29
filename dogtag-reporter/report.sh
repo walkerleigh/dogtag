@@ -5,7 +5,7 @@ INTERVAL="${INTERVAL:-300}"
 NODE_ID="${NODE_ID:-$(hostname -s)}"
 ROLE="${ROLE:-Unspecified}"
 COLLECTOR_URL="${COLLECTOR_URL:?COLLECTOR_URL is required}"
-API_TOKEN="${API_TOKEN:?API_TOKEN is required}"
+DOGTAG_API_TOKEN="${DOGTAG_API_TOKEN:?DOGTAG_API_TOKEN is required}"
 
 echo "Starting dogtag-reporter for '$NODE_ID' (every ${INTERVAL}s) -> $COLLECTOR_URL"
 
@@ -23,7 +23,7 @@ while true; do
     '{id: $id, role: $role, ips: $ips, uptime: $uptime, kernel: $kernel}' \
     | curl -fsS --max-time 10 -X POST "$COLLECTOR_URL" \
         -H "Content-Type: application/json" \
-        -H "Authorization: Bearer $API_TOKEN" \
+        -H "Authorization: Bearer $DOGTAG_API_TOKEN" \
         --data-binary @-; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') - Reported OK ($IPS)"
   else

@@ -166,7 +166,7 @@ const indexPageHTML = `<!DOCTYPE html>
 
 func main() {
 	port := envOr("PORT", "8080")
-	token := os.Getenv("API_TOKEN")
+	token := os.Getenv("DOGTAG_API_TOKEN")
 	dataFile := envOr("DATA_FILE", "/data/nodes.json")
 	staleMins, _ := strconv.Atoi(envOr("STALE_MINUTES", "15"))
 	staleThreshold := time.Duration(staleMins) * time.Minute

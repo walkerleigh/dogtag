@@ -6,7 +6,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - API_TOKEN=${API_TOKEN}    
+      - DOGTAG_API_TOKEN=${DOGTAG_API_TOKEN}    
       - STALE_MINUTES=15
       - TZ=Australia/Sydney
     volumes:
