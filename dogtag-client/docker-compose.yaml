@@ -1,0 +1,8 @@
+services:
+  node-reporter:
+    build: .
+    container_name: node-reporter
+    network_mode: host
+    restart: unless-stopped
+    env_file:
+      - .env

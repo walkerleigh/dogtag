@@ -1,0 +1,13 @@
+services:
+  node-status:
+    build: .
+    container_name: node-status
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - API_TOKEN=${TOKEN}    
+      - STALE_MINUTES=15
+      - TZ=Australia/Sydney
+    volumes:
+      - ./data:/data
