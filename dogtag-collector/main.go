@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -55,6 +56,64 @@ type TagEntry struct {
 	Tag      string
 	NodeID   string
 	NodeName string
+}
+
+type LabelTemplate struct {
+	ID         string
+	Name       string
+	PageSize   string  // CSS @page size
+	PageW      float64 // mm
+	PageH      float64 // mm
+	Cols       int
+	Rows       int
+	LabelW     float64 // mm
+	LabelH     float64 // mm
+	MarginTop  float64 // mm
+	MarginLeft float64 // mm
+	GapX       float64 // mm
+	GapY       float64 // mm
+	QRSize     float64 // mm
+	FontSize   string
+}
+
+var labelTemplates = []LabelTemplate{
+	{
+		ID: "l7159", Name: "Avery L7159 (A4 — 24 labels, 63.5×33.9mm)",
+		PageSize: "A4 portrait", PageW: 210, PageH: 297,
+		Cols: 3, Rows: 8, LabelW: 63.5, LabelH: 33.9,
+		MarginTop: 12.9, MarginLeft: 7.25, GapX: 2.5, GapY: 0,
+		QRSize: 26, FontSize: "13pt",
+	},
+	{
+		ID: "l7651", Name: "Avery L7651 (A4 — 65 labels, 38.1×21.2mm)",
+		PageSize: "A4 portrait", PageW: 210, PageH: 297,
+		Cols: 5, Rows: 13, LabelW: 38.1, LabelH: 21.2,
+		MarginTop: 10.7, MarginLeft: 4.75, GapX: 2.5, GapY: 0,
+		QRSize: 16.5, FontSize: "9pt",
+	},
+	{
+		ID: "l7160", Name: "Avery L7160 (A4 — 21 labels, 63.5×38.1mm)",
+		PageSize: "A4 portrait", PageW: 210, PageH: 297,
+		Cols: 3, Rows: 7, LabelW: 63.5, LabelH: 38.1,
+		MarginTop: 15.15, MarginLeft: 7.25, GapX: 2.5, GapY: 0,
+		QRSize: 29, FontSize: "14pt",
+	},
+	{
+		ID: "dymo99012", Name: "Dymo 99012 (Roll — 89×36mm)",
+		PageSize: "89mm 36mm", PageW: 89, PageH: 36,
+		Cols: 1, Rows: 1, LabelW: 89, LabelH: 36,
+		MarginTop: 0, MarginLeft: 0, GapX: 0, GapY: 0,
+		QRSize: 28, FontSize: "15pt",
+	},
+}
+
+func findTemplate(id string) LabelTemplate {
+	for _, t := range labelTemplates {
+		if t.ID == id {
+			return t
+		}
+	}
+	return labelTemplates[0]
 }
 
 type Store struct {
@@ -358,9 +417,12 @@ const tagsPageHTML = `<!DOCTYPE html>
   :root { color-scheme: dark; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
   .wrap { max-width: 640px; margin: 0 auto; }
-  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 10px; }
+  .top-links { display: flex; gap: 10px; align-items: center; }
   h1 { font-size: 1.4rem; margin: 0; }
   a { color: #38bdf8; text-decoration: none; }
+  a.nav-btn { background: #1e293b; border: 1px solid #334155; color: #38bdf8; padding: 6px 12px; border-radius: 8px; font-size: 0.88rem; }
+  a.nav-btn:hover { border-color: #38bdf8; }
   .open-form { display: flex; gap: 8px; margin-bottom: 22px; }
   .open-form input { flex: 1; background: #1e293b; border: 1px solid #334155; color: #f8fafc; padding: 10px 14px; border-radius: 10px; font-size: 1rem; }
   .open-form button { background: #2563eb; border: none; color: #ffffff; padding: 10px 18px; border-radius: 10px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
@@ -377,7 +439,10 @@ const tagsPageHTML = `<!DOCTYPE html>
   <div class="wrap">
     <div class="top">
       <h1>Tags</h1>
-      <a href="/">All Machines</a>
+      <div class="top-links">
+        <a class="nav-btn" href="/print">Print Labels</a>
+        <a href="/">All Machines</a>
+      </div>
     </div>
     <form class="open-form" method="GET" action="/tags/open">
       <input type="text" name="tag" placeholder="Open or create tag (e.g. 01, 02, nas)" required>
@@ -398,6 +463,153 @@ const tagsPageHTML = `<!DOCTYPE html>
       <p style="color:#94a3b8; grid-column: 1 / -1;">No tags linked yet. Enter a tag number above to preview its QR code and link it to a machine.</p>
       {{end}}
     </div>
+  </div>
+</body>
+</html>`
+
+const printPageHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print Labels — Dogtag</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+  .controls { max-width: 760px; margin: 0 auto 24px; background: #1e293b; border-radius: 14px; padding: 20px; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .top h1 { margin: 0; font-size: 1.35rem; }
+  .top a { color: #38bdf8; text-decoration: none; font-size: 0.9rem; margin-left: 14px; }
+  .form-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 0.78rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .field input, .field select { background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 8px 10px; border-radius: 8px; font-size: 0.92rem; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px; background: #0f172a; padding: 10px; border-radius: 8px; }
+  .check-pill { display: inline-flex; align-items: center; gap: 6px; background: #1e293b; padding: 5px 10px; border-radius: 999px; font-size: 0.85rem; cursor: pointer; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .btn { background: #2563eb; border: none; color: #fff; padding: 9px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.92rem; }
+  .btn:hover { background: #1d4ed8; }
+  .btn-print { background: #059669; }
+  .btn-print:hover { background: #047857; }
+  .tip { font-size: 0.8rem; color: #94a3b8; }
+  .preview-wrap { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .sheet { background: #ffffff; color: #000000; box-shadow: 0 10px 30px rgba(0,0,0,0.5); overflow: hidden; }
+  .label { display: flex; align-items: center; gap: 2.5mm; padding: 1.5mm 2.5mm; overflow: hidden; border: 0.2mm dashed #cbd5e1; }
+  .label.blank { border-color: #f1f5f9; }
+  .label img { display: block; flex-shrink: 0; }
+  .label-text { min-width: 0; line-height: 1.15; }
+  .label-tag { font-weight: 800; word-break: break-all; }
+  .label-sub { font-size: 6.5pt; color: #475569; font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 1mm; }
+  {{.DynamicCSS}}
+  @media print {
+    body { background: #ffffff; padding: 0; margin: 0; }
+    .no-print { display: none !important; }
+    .preview-wrap { display: block; }
+    .sheet { box-shadow: none; margin: 0; break-after: page; page-break-after: always; }
+    .sheet:last-child { break-after: auto; page-break-after: auto; }
+    .label { border: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="controls no-print">
+    <div class="top">
+      <h1>Print Labels</h1>
+      <div>
+        <a href="/tags">Tags</a>
+        <a href="/">All Machines</a>
+      </div>
+    </div>
+    <form method="GET" action="/print">
+      <div class="form-row">
+        <div class="field" style="flex:1; min-width:240px;">
+          <label>Label Template</label>
+          <select name="tpl">
+            {{range .Templates}}
+            <option value="{{.ID}}" {{if eq .ID $.Tpl.ID}}selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+        </div>
+        <div class="field" style="width:130px;">
+          <label>Skip First N</label>
+          <input type="number" name="skip" min="0" max="64" value="{{.Skip}}">
+        </div>
+        <div class="field" style="width:170px;">
+          <label>Tag Source</label>
+          <select name="mode" onchange="this.form.submit()">
+            <option value="existing" {{if eq .Mode "existing"}}selected{{end}}>Existing Tags</option>
+            <option value="range" {{if eq .Mode "range"}}selected{{end}}>Numbered Range</option>
+            <option value="custom" {{if eq .Mode "custom"}}selected{{end}}>Custom List</option>
+          </select>
+        </div>
+      </div>
+
+      {{if eq .Mode "existing"}}
+      <div class="field" style="margin-bottom:12px;">
+        <label>Select Existing Tags</label>
+        <div class="checks">
+          {{range .AllTags}}
+          <label class="check-pill">
+            <input type="checkbox" name="pick" value="{{.Tag}}" {{if index $.Picked .Tag}}checked{{end}}>
+            <span>#{{.Tag}} ({{.NodeName}})</span>
+          </label>
+          {{else}}
+          <span style="color:#94a3b8; font-size:0.88rem;">No linked tags yet. Switch Tag Source to "Numbered Range" or "Custom List" to pre-print stickers.</span>
+          {{end}}
+        </div>
+      </div>
+      {{else if eq .Mode "range"}}
+      <div class="form-row">
+        <div class="field" style="width:120px;">
+          <label>Prefix (opt)</label>
+          <input type="text" name="prefix" value="{{.Prefix}}" placeholder="e.g. lab-">
+        </div>
+        <div class="field" style="width:100px;">
+          <label>Start #</label>
+          <input type="number" name="start" min="0" value="{{.Start}}">
+        </div>
+        <div class="field" style="width:100px;">
+          <label>Count</label>
+          <input type="number" name="count" min="1" max="130" value="{{.Count}}">
+        </div>
+        <div class="field" style="width:100px;">
+          <label>Zero Pad</label>
+          <input type="number" name="pad" min="1" max="4" value="{{.Pad}}">
+        </div>
+      </div>
+      {{else}}
+      <div class="field" style="margin-bottom:12px;">
+        <label>Comma-Separated Tags</label>
+        <input type="text" name="custom" value="{{.Custom}}" placeholder="nas, pihole, frigate, 01, 02">
+      </div>
+      {{end}}
+
+      <div class="actions">
+        <button type="submit" class="btn">Update Preview</button>
+        <button type="button" class="btn btn-print" onclick="window.print()">Print ({{.TotalLabels}} labels)</button>
+        <span class="tip">Browser print settings: <strong>Scale 100%</strong>, <strong>Margins: None</strong>. Test on plain paper first.</span>
+      </div>
+    </form>
+  </div>
+
+  <div class="preview-wrap">
+    {{range .Pages}}
+    <div class="sheet">
+      {{range .}}
+        {{if .}}
+        <div class="label">
+          <img src="/qr/{{.}}.png" alt="#{{.}}">
+          <div class="label-text">
+            <div class="label-tag">#{{.}}</div>
+            <div class="label-sub">/t/{{.}}</div>
+          </div>
+        </div>
+        {{else}}
+        <div class="label blank"></div>
+        {{end}}
+      {{end}}
+    </div>
+    {{end}}
   </div>
 </body>
 </html>`
@@ -465,6 +677,7 @@ func main() {
 	nodeTmpl := template.Must(template.New("node").Parse(nodePageHTML))
 	claimTmpl := template.Must(template.New("claim").Parse(claimPageHTML))
 	tagsTmpl := template.Must(template.New("tags").Parse(tagsPageHTML))
+	printTmpl := template.Must(template.New("print").Parse(printPageHTML))
 	indexTmpl := template.Must(template.New("index").Parse(indexPageHTML))
 
 	mux := http.NewServeMux()
@@ -545,6 +758,142 @@ func main() {
 			return
 		}
 		http.Redirect(w, r, "/t/"+tag, http.StatusSeeOther)
+	})
+
+	mux.HandleFunc("GET /print", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		tpl := findTemplate(q.Get("tpl"))
+		skip, _ := strconv.Atoi(q.Get("skip"))
+		if skip < 0 {
+			skip = 0
+		}
+		allTags := store.AllTags()
+		mode := q.Get("mode")
+		if mode == "" {
+			if len(allTags) > 0 {
+				mode = "existing"
+			} else {
+				mode = "range"
+			}
+		}
+
+		prefix := q.Get("prefix")
+		start, err := strconv.Atoi(q.Get("start"))
+		if err != nil {
+			start = 1
+		}
+		count, err := strconv.Atoi(q.Get("count"))
+		if err != nil || count < 1 {
+			count = tpl.Cols * tpl.Rows
+		}
+		pad, err := strconv.Atoi(q.Get("pad"))
+		if err != nil || pad < 1 {
+			pad = 2
+		}
+		custom := q.Get("custom")
+
+		picked := make(map[string]bool)
+		var labels []string
+
+		switch mode {
+		case "existing":
+			picks := q["pick"]
+			if len(picks) == 0 && !q.Has("tpl") {
+				for _, t := range allTags {
+					picked[t.Tag] = true
+					labels = append(labels, t.Tag)
+				}
+			} else {
+				for _, p := range picks {
+					picked[p] = true
+					labels = append(labels, p)
+				}
+			}
+		case "range":
+			for i := 0; i < count; i++ {
+				labels = append(labels, fmt.Sprintf("%s%0*d", prefix, pad, start+i))
+			}
+		case "custom":
+			for _, part := range strings.Split(custom, ",") {
+				if t := strings.TrimSpace(part); t != "" {
+					labels = append(labels, t)
+				}
+			}
+		}
+
+		perPage := tpl.Cols * tpl.Rows
+		var cells []string
+		if perPage > 1 {
+			for i := 0; i < skip; i++ {
+				cells = append(cells, "")
+			}
+		}
+		cells = append(cells, labels...)
+
+		var pages [][]string
+		for i := 0; i < len(cells); i += perPage {
+			end := i + perPage
+			if end > len(cells) {
+				end = len(cells)
+			}
+			pages = append(pages, cells[i:end])
+		}
+
+		dynCSS := template.CSS(fmt.Sprintf(`
+@page { size: %s; margin: 0; }
+.sheet {
+  width: %.2fmm;
+  height: %.2fmm;
+  padding-top: %.2fmm;
+  padding-left: %.2fmm;
+  display: grid;
+  grid-template-columns: repeat(%d, %.2fmm);
+  grid-template-rows: repeat(%d, %.2fmm);
+  column-gap: %.2fmm;
+  row-gap: %.2fmm;
+  align-content: start;
+}
+.label { width: %.2fmm; height: %.2fmm; }
+.label img { width: %.2fmm; height: %.2fmm; }
+.label-tag { font-size: %s; }
+`, tpl.PageSize, tpl.PageW, tpl.PageH, tpl.MarginTop, tpl.MarginLeft,
+			tpl.Cols, tpl.LabelW, tpl.Rows, tpl.LabelH, tpl.GapX, tpl.GapY,
+			tpl.LabelW, tpl.LabelH, tpl.QRSize, tpl.QRSize, tpl.FontSize))
+
+		data := struct {
+			Templates   []LabelTemplate
+			Tpl         LabelTemplate
+			Skip        int
+			Mode        string
+			AllTags     []TagEntry
+			Picked      map[string]bool
+			Prefix      string
+			Start       int
+			Count       int
+			Pad         int
+			Custom      string
+			Pages       [][]string
+			TotalLabels int
+			DynamicCSS  template.CSS
+		}{
+			Templates:   labelTemplates,
+			Tpl:         tpl,
+			Skip:        skip,
+			Mode:        mode,
+			AllTags:     allTags,
+			Picked:      picked,
+			Prefix:      prefix,
+			Start:       start,
+			Count:       count,
+			Pad:         pad,
+			Custom:      custom,
+			Pages:       pages,
+			TotalLabels: len(labels),
+			DynamicCSS:  dynCSS,
+		}
+
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = printTmpl.Execute(w, data)
 	})
 
 	mux.HandleFunc("GET /t/{tag}", func(w http.ResponseWriter, r *http.Request) {
