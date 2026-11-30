@@ -1,0 +1,25 @@
+name: "Dogtag Reporter"
+version: "1.0.0"
+slug: "dogtag_reporter"
+description: "Reports Home Assistant host status to Dogtag Collector"
+url: "https://github.com/walkerleigh/dogtag"
+arch:
+  - amd64
+  - aarch64
+host_network: true
+docker_api: true
+init: false
+startup: services
+boot: auto
+options:
+  role: "Home Assistant"
+  collector_url: "https://dogtags.walkiez.au/api/report"
+  dogtag_api_token: "8A0F880uHsArSmtxeCFIAwqzDdTyotXy"
+  interval: 300
+  node_id: ""
+schema:
+  role: str
+  collector_url: url
+  dogtag_api_token: password
+  interval: int(30,86400)
+  node_id: str?
