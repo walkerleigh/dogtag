@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"net/http"
 	"os"
@@ -661,6 +665,99 @@ const indexPageHTML = `<!DOCTYPE html>
 </body>
 </html>`
 
+const pwaHead = `<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">`
+
+const pwaScript = `<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>`
+
+const manifestJSON = `{
+  "name": "Dogtag",
+  "short_name": "Dogtag",
+  "description": "Machine status & QR inventory",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}`
+
+const serviceWorkerJS = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (e) => {
+  e.respondWith(fetch(e.request));
+});`
+
+func withPWA(raw string) string {
+	raw = strings.Replace(raw, "</head>", pwaHead+"\n</head>", 1)
+	return strings.Replace(raw, "</body>", pwaScript+"\n</body>", 1)
+}
+
+func makeIconPNG(size int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	bg := color.RGBA{0x0f, 0x17, 0x2a, 0xff}     // #0f172a
+	fg := color.RGBA{0xf8, 0xfa, 0xfc, 0xff}     // #f8fafc
+	accent := color.RGBA{0x38, 0xbd, 0xf8, 0xff} // #38bdf8
+
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			img.SetRGBA(x, y, bg)
+		}
+	}
+
+	// 7x7 QR-style icon centered inside the maskable safe zone
+	pattern := []string{
+		"###.###",
+		"#.#.#.#",
+		"###.###",
+		".......",
+		"###.A.A",
+		"#.#..A.",
+		"###.A.A",
+	}
+	cell := (size * 56 / 100) / 7
+	offset := (size - cell*7) / 2
+
+	for row, line := range pattern {
+		for col, ch := range line {
+			if ch == '.' {
+				continue
+			}
+			c := fg
+			if ch == 'A' {
+				c = accent
+			}
+			x0, y0 := offset+col*cell, offset+row*cell
+			for y := y0; y < y0+cell; y++ {
+				for x := x0; x < x0+cell; x++ {
+					img.SetRGBA(x, y, c)
+				}
+			}
+		}
+	}
+
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
 func main() {
 	port := envOr("PORT", "8080")
 	publicURL := os.Getenv("PUBLIC_URL")
@@ -674,13 +771,43 @@ func main() {
 	staleThreshold := time.Duration(staleMins) * time.Minute
 
 	store := NewStore(dataFile, tagsFile)
-	nodeTmpl := template.Must(template.New("node").Parse(nodePageHTML))
-	claimTmpl := template.Must(template.New("claim").Parse(claimPageHTML))
-	tagsTmpl := template.Must(template.New("tags").Parse(tagsPageHTML))
-	printTmpl := template.Must(template.New("print").Parse(printPageHTML))
-	indexTmpl := template.Must(template.New("index").Parse(indexPageHTML))
+	nodeTmpl := template.Must(template.New("node").Parse(withPWA(nodePageHTML)))
+	claimTmpl := template.Must(template.New("claim").Parse(withPWA(claimPageHTML)))
+	tagsTmpl := template.Must(template.New("tags").Parse(withPWA(tagsPageHTML)))
+	printTmpl := template.Must(template.New("print").Parse(withPWA(printPageHTML)))
+	indexTmpl := template.Must(template.New("index").Parse(withPWA(indexPageHTML)))
+	// nodeTmpl := template.Must(template.New("node").Parse(nodePageHTML))
+	// claimTmpl := template.Must(template.New("claim").Parse(claimPageHTML))
+	// tagsTmpl := template.Must(template.New("tags").Parse(tagsPageHTML))
+	// printTmpl := template.Must(template.New("print").Parse(printPageHTML))
+	// indexTmpl := template.Must(template.New("index").Parse(indexPageHTML))
 
 	mux := http.NewServeMux()
+	icon192 := makeIconPNG(192)
+	icon512 := makeIconPNG(512)
+
+	mux.HandleFunc("GET /manifest.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		_, _ = w.Write([]byte(manifestJSON))
+	})
+
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte(serviceWorkerJS))
+	})
+
+	mux.HandleFunc("GET /icon-192.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(icon192)
+	})
+
+	mux.HandleFunc("GET /icon-512.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(icon512)
+	})
 
 	mux.HandleFunc("POST /api/report", func(w http.ResponseWriter, r *http.Request) {
 		if token != "" {
